@@ -5,6 +5,18 @@ FROM node:20-bookworm-slim
 COPY . /metrics
 WORKDIR /metrics
 
+# Environment variables
+# These MUST be declared before the RUN below. package.json has a
+# `postinstall: node node_modules/puppeteer/install.js` hook, so `npm ci` makes
+# puppeteer fetch its own Chrome build; with the variables declared afterwards the
+# hook ran unguarded and the layer hung with no output. The image already ships
+# google-chrome-stable from apt, which is what PUPPETEER_BROWSER_PATH points at.
+# PUPPETEER_SKIP_DOWNLOAD is the name puppeteer >= 19 reads; the older
+# PUPPETEER_SKIP_CHROMIUM_DOWNLOAD is kept for compatibility.
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
+ENV PUPPETEER_BROWSER_PATH=google-chrome-stable
+
 # Setup
 RUN chmod +x /metrics/source/app/action/index.mjs \
   # Install latest chrome dev package, fonts to support major charsets and skip chromium download on puppeteer install
@@ -29,12 +41,8 @@ RUN chmod +x /metrics/source/app/action/index.mjs \
   # Clean apt/lists
   && rm -rf /var/lib/apt/lists/* \
   # Install node modules and rebuild indexes
-  && npm ci \
+  && npm ci --no-audit --no-fund \
   && npm run build
-
-# Environment variables
-ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD true
-ENV PUPPETEER_BROWSER_PATH "google-chrome-stable"
 
 # Execute GitHub action
 ENTRYPOINT node /metrics/source/app/action/index.mjs
