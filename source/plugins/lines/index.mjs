@@ -25,16 +25,37 @@ export default async function({login, data, imports, rest, q, account}, {enabled
     //Get contributors stats from repositories
     console.debug(`metrics/compute/${login}/plugins > lines > querying api`)
     const repos = {}, weeks = {}
-    let response = []
-    for (let i = 0; i < (delay ? 2 : 1); i++) {
-      response = [...await Promise.allSettled(repositories.map(async ({repo, owner}) => imports.filters.repo(`${owner}/${repo}`, skipped) ? {handle: `${owner}/${repo}`, stats: (await rest.repos.getContributorsStats({owner, repo})).data} : {}))].filter(({status}) => status === "fulfilled").map((
-        {value},
-      ) => value)
-      if ((delay) && (!i)) {
-        console.debug(`metrics/compute/${login}/plugins > lines > waiting ${delay}s while waiting for contributor stats to be updated`)
-        await new Promise(resolve => setTimeout(resolve, delay * 1000))
+    //GitHub computes contributor stats asynchronously and answers "202 Accepted" with an empty body meanwhile.
+    //A single pass therefore silently drops most repositories on a cold cache, so retry the ones still computing.
+    const response = []
+    const attempts = 4, backoff = (delay || 15) * 1000
+    const pending = new Map(
+      repositories
+        .filter(({repo, owner}) => imports.filters.repo(`${owner}/${repo}`, skipped))
+        .map(({repo, owner}) => [`${owner}/${repo}`, {repo, owner}]),
+    )
+    for (let attempt = 1; (attempt <= attempts) && (pending.size); attempt++) {
+      const querying = [...pending.entries()]
+      const results = await Promise.allSettled(querying.map(async ([handle, {repo, owner}]) => ({handle, stats: (await rest.repos.getContributorsStats({owner, repo})).data})))
+      results.forEach((result, i) => {
+        const [handle] = querying[i]
+        //Repositories that errored out will not resolve on a retry either, so stop asking for them
+        if (result.status !== "fulfilled") {
+          pending.delete(handle)
+          return
+        }
+        if (Array.isArray(result.value.stats)) {
+          response.push(result.value)
+          pending.delete(handle)
+        }
+      })
+      if (pending.size) {
+        console.debug(`metrics/compute/${login}/plugins > lines > ${pending.size} repositories still computing (attempt ${attempt}/${attempts}), waiting ${backoff / 1000}s`)
+        await new Promise(resolve => setTimeout(resolve, backoff))
       }
     }
+    if (pending.size)
+      console.debug(`metrics/compute/${login}/plugins > lines > giving up on ${pending.size} repositories still returning 202`)
 
     //Compute changed lines
     console.debug(`metrics/compute/${login}/plugins > lines > computing total diff`)
