@@ -18,9 +18,12 @@ RUN chmod +x /metrics/source/app/action/index.mjs \
   # Install deno for miscellaneous scripts
   && apt-get install -y curl unzip \
   && curl -fsSL https://deno.land/x/install/install.sh | DENO_INSTALL=/usr/local sh \
-  # Install ruby to support github licensed gem
-  && apt-get install -y ruby-full git g++ cmake pkg-config libssl-dev \
-  && gem install licensed \
+  # Build toolchain for node-gyp native modules
+  && apt-get install -y git g++ cmake pkg-config libssl-dev \
+  # `gem install licensed` is deliberately dropped: it only backs the optional
+  # `licenses` plugin (which degrades gracefully via imports.which("licensed")),
+  # and nokogiri's native extension no longer builds against this base image,
+  # which broke the whole docker build.
   # Install python for node-gyp
   && apt-get install -y python3 \
   # Clean apt/lists
